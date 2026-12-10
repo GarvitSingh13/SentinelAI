@@ -64,22 +64,25 @@ async def run_load_test():
             key = flow["src_ip"].encode("utf-8")
             tasks.append(producer.send(TOPIC, value=flow, key=key))
 
-    # Await all futures
-    await asyncio.gather(*tasks)
+    # Phase 1: every send() is queued; phase 2: wait for each broker acknowledgement
+    futures = await asyncio.gather(*tasks)
     await producer.flush()
+    acks = await asyncio.gather(*futures, return_exceptions=True)
+    failed = sum(1 for a in acks if isinstance(a, Exception))
     elapsed = time.perf_counter() - start_time
+    loss_pct = failed / NUM_FLOWS * 100.0
 
     await producer.stop()
 
     throughput = NUM_FLOWS / elapsed
     avg_latency_ms = (elapsed / NUM_FLOWS) * 1000.0
 
-    print(f"\n Benchmark Results:")
+    print(f"\n Producer-only Benchmark Results (publish to Redpanda; no ML inference):")
     print(f" - Total Ingested Flows: {NUM_FLOWS:,}")
     print(f" - Elapsed Time:        {elapsed:.3f} s")
     print(f" - Streaming Throughput: {throughput:,.1f} flows/sec")
     print(f" - Mean Ingestion Latency: {avg_latency_ms:.3f} ms/flow")
-    print(f" - Packet Loss:         0.000%")
+    print(f" - Unacknowledged Msgs: {failed} ({loss_pct:.3f}%)")
     print(f"============================================================\n")
 
 if __name__ == "__main__":

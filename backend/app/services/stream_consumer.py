@@ -11,7 +11,6 @@ from app.core.database import AsyncSessionLocal
 from app.core.redis_client import ThreatStateStore
 from app.ml.classifier import IntrusionClassifier
 from app.ml.explainer import FlowExplainer
-from app.ml.preprocessor import extract_features
 from app.models.flow import NetworkFlow
 from app.models.incident import Incident
 from app.models.alert import Alert
@@ -95,14 +94,14 @@ class FlowStreamConsumer:
         velocity = await ThreatStateStore.record_ip_velocity(src_ip)
 
         # 2. Feature Extraction & ML Inference
-        features = extract_features(flow_data)
-        ml_res = classifier.predict_flow(features)
+        ml_res = classifier.predict_flow(flow_data)
+        features = ml_res.raw_features
 
-        attack_class = ml_res["attack_class"]
-        confidence = ml_res["confidence"]
-        is_attack = ml_res["is_attack"] or is_already_blocked
-        is_anomaly = ml_res["is_anomaly"]
-        anomaly_score = ml_res["anomaly_score"]
+        attack_class = ml_res.attack_class
+        confidence = ml_res.confidence
+        is_attack = ml_res.is_attack or is_already_blocked
+        is_anomaly = ml_res.is_anomaly
+        anomaly_score = ml_res.anomaly_score
 
         # Boost attack flag if IP has anomalous packet velocity (> 100 flows / 10s)
         if velocity > 100 and attack_class == "BENIGN":
@@ -117,7 +116,7 @@ class FlowStreamConsumer:
         if is_attack and confidence >= settings.ALERT_CONFIDENCE_THRESHOLD:
             self.threat_count += 1
             # 3. Compute TreeSHAP feature attributions
-            shap_explanation = explainer.explain_flow(features, attack_class)
+            shap_explanation = explainer.explain(features, attack_class)
 
             # 4. Database Persistence: Incident & Alert
             async with AsyncSessionLocal() as session:
@@ -161,8 +160,6 @@ class FlowStreamConsumer:
                     incident_id=incident.id,
                     attack_class=attack_class,
                     confidence=float(confidence),
-                    is_anomaly=is_anomaly,
-                    anomaly_score=float(anomaly_score),
                     shap_values=shap_explanation
                 )
                 session.add(alert)
@@ -233,6 +230,18 @@ class FlowStreamConsumer:
                 flow_duration_ms=float(flow_data.get("flow_duration_ms", 0.0)),
                 total_fwd_packets=int(flow_data.get("total_fwd_packets", 1)),
                 total_bwd_packets=int(flow_data.get("total_bwd_packets", 0)),
+                flow_bytes_per_sec=float(flow_data.get("flow_bytes_per_sec", 0.0)),
+                flow_packets_per_sec=float(flow_data.get("flow_packets_per_sec", 0.0)),
+                flow_iat_mean=float(flow_data.get("flow_iat_mean", 0.0)),
+                flow_iat_std=float(flow_data.get("flow_iat_std", 0.0)),
+                fwd_packet_length_mean=float(flow_data.get("fwd_packet_length_mean", 0.0)),
+                bwd_packet_length_mean=float(flow_data.get("bwd_packet_length_mean", 0.0)),
+                packet_length_std=float(flow_data.get("packet_length_std", 0.0)),
+                syn_flag_count=int(flow_data.get("syn_flag_count", 0)),
+                fin_flag_count=int(flow_data.get("fin_flag_count", 0)),
+                rst_flag_count=int(flow_data.get("rst_flag_count", 0)),
+                psh_flag_count=int(flow_data.get("psh_flag_count", 0)),
+                ack_flag_count=int(flow_data.get("ack_flag_count", 0)),
                 attack_class=attack_class,
                 confidence=float(confidence),
                 is_attack=is_attack,
